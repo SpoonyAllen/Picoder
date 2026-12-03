@@ -13,7 +13,6 @@
     --muted: #8b9bb4;
     --accent: #3d8bfd;
     --accent2: #2dd4a8;
-    --layer-pin: #e8a838;
     --selected: #ff4d6d;
   }
   * { box-sizing: border-box; }
@@ -41,7 +40,24 @@
   button.secondary, label.btn.secondary { background: #334155; }
   button.good { background: var(--accent2); color: #053; }
   input[type="file"] { display: none; }
-  .status { font-size: 0.8rem; color: var(--muted); max-width: 260px; }
+  .file-bar {
+    display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;
+    padding: 0.55rem 1.1rem;
+    background: #101820;
+    border-bottom: 1px solid var(--border);
+  }
+  .file-bar label { font-size: 0.8rem; color: var(--muted); }
+  .file-bar select, .file-bar input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 0.88rem;
+    min-width: 160px;
+  }
+  .file-bar select { min-width: 220px; }
+  .status { font-size: 0.8rem; color: var(--muted); max-width: 280px; }
   .status.ok { color: var(--accent2); }
   .status.err { color: #f87171; }
   main {
@@ -92,7 +108,6 @@
   <div class="actions">
     <label class="btn secondary">Load JSON<input type="file" id="load" accept=".json,application/json" /></label>
     <button type="button" class="secondary" id="btnFolder">Link CIRCUITPY folder</button>
-    <button type="button" class="secondary" id="btnReload" disabled>Reload from CIRCUITPY</button>
     <button type="button" class="good" id="btnSaveFolder" disabled>Save to CIRCUITPY</button>
     <button type="button" class="good" id="btnSaveAs">Save as…</button>
     <button type="button" class="secondary" id="btnDownload">Download</button>
@@ -100,13 +115,24 @@
     <span class="status" id="status"></span>
   </div>
 </header>
+
+<div class="file-bar">
+  <label for="fileSelect">JSON on drive</label>
+  <select id="fileSelect" disabled>
+    <option value="">— link CIRCUITPY first —</option>
+  </select>
+  <button type="button" class="secondary" id="btnRefresh" disabled>Refresh list</button>
+  <button type="button" class="good" id="btnSetActive" disabled title="Write active_keymap.txt so code.py loads this file">Set as active profile</button>
+  <label for="newName">New name</label>
+  <input type="text" id="newName" placeholder="mame_fighter.json" disabled />
+  <button type="button" class="secondary" id="btnSaveNew" disabled>Save as new on drive</button>
+</div>
+
 <main>
   <div class="board-wrap">
     <p class="hint" style="padding:0 0.25rem">
-      <strong style="color:#ff4d6d">Red outline + glow</strong> = pin being edited ·
-      Blue = mapped · Gold = layer pin ·
-      Grey = GND/power/RUN (not editable).
-      In Chrome/Edge: <em>Link CIRCUITPY folder</em> auto-loads <code>keymap.json</code>.
+      <strong style="color:#ff4d6d">Red</strong> = editing · Blue = mapped · Gold = layer pin · Grey = not editable.
+      Link CIRCUITPY, pick a <code>.json</code>, edit, save. Use <strong>Set as active profile</strong> so the Pico loads that map on reset.
     </p>
     <svg id="pico" viewBox="0 0 420 620" xmlns="http://www.w3.org/2000/svg" aria-label="Raspberry Pi Pico pinout"></svg>
   </div>
@@ -133,11 +159,15 @@
         <input id="tapHold" type="number" min="0.01" step="0.01" value="0.03" />
       </div>
     </div>
-    <p class="hint">After saving to CIRCUITPY, reset the Pico so <code>code.py</code> reloads the map.</p>
+    <p class="hint">
+      Editing file: <strong id="activeFileLabel">keymap.json</strong><br />
+      Firmware reads <code>active_keymap.txt</code> (one filename), then that JSON.
+      Falls back to <code>keymap.json</code> if missing.
+    </p>
   </div>
   <footer>
-    File System Access API: Chrome / Edge. Firefox / Safari: use Load JSON + Download.
-    Only GPIOs listed in <code>pins</code> are editable.
+    Chrome / Edge: link CIRCUITPY to list JSON files and set the active profile.
+    After changing the active profile, reset the Pico.
   </footer>
 </main>
 <script>
@@ -205,6 +235,7 @@ let state = structuredClone(DEFAULT);
 let selectedPin = null;
 /** @type {FileSystemDirectoryHandle|null} */
 let dirHandle = null;
+let currentFileName = "keymap.json";
 
 const canFS = typeof window.showDirectoryPicker === "function";
 const canSavePicker = typeof window.showSaveFilePicker === "function";
@@ -213,6 +244,11 @@ function setStatus(msg, kind) {
   const el = document.getElementById("status");
   el.textContent = msg || "";
   el.className = "status" + (kind ? " " + kind : "");
+}
+
+function setActiveFileLabel(name) {
+  currentFileName = name || "keymap.json";
+  document.getElementById("activeFileLabel").textContent = currentFileName;
 }
 
 function isEditablePin(name) {
@@ -229,10 +265,20 @@ function normKey(v) {
 function shortKey(v) {
   const k = normKey(v);
   if (k === "NONE") return "";
+
+  if (k === "LEFT_ARROW") return "LEFT";
+  if (k === "RIGHT_ARROW") return "RIGHT";
+  if (k === "UP_ARROW") return "UP";
+  if (k === "DOWN_ARROW") return "DOWN";
+  if (k === "SPACE" || k === "SPACEBAR") return "SPACE";
+
   return k
-    .replace("LEFT_", "L").replace("RIGHT_", "R").replace("ARROW", "")
-    .replace("CONTROL", "CTRL").replace("SPACEBAR", "SPC").replace("SPACE", "SPC")
-    .replace("ESCAPE", "ESC").replace("BACKSPACE", "BSP").replace("KEYPAD_", "KP");
+    .replace("LEFT_", "L")
+    .replace("RIGHT_", "R")
+    .replace("CONTROL", "CTRL")
+    .replace("ESCAPE", "ESC")
+    .replace("BACKSPACE", "BSP")
+    .replace("KEYPAD_", "KP");
 }
 
 function pinIndex(name) {
@@ -282,25 +328,76 @@ function jsonText() {
   return JSON.stringify(buildPayload(), null, 2);
 }
 
+function normalizeJsonName(name) {
+  name = (name || "").trim();
+  if (!name) return null;
+  if (!name.toLowerCase().endsWith(".json")) name += ".json";
+  name = name.replace(/[\/\\]/g, "");
+  return name;
+}
+
 async function writeFileHandle(handle, text) {
   const writable = await handle.createWritable();
   await writable.write(text);
   await writable.close();
 }
 
-async function loadKeymapFromDir() {
-  if (!dirHandle) return;
+async function refreshJsonList(preferName) {
+  const sel = document.getElementById("fileSelect");
+  if (!dirHandle) {
+    sel.innerHTML = '<option value="">— link CIRCUITPY first —</option>';
+    sel.disabled = true;
+    return;
+  }
+  const names = [];
   try {
-    const fileHandle = await dirHandle.getFileHandle("keymap.json");
+    for await (const [name, handle] of dirHandle.entries()) {
+      if (handle.kind === "file" && name.toLowerCase().endsWith(".json")) {
+        names.push(name);
+      }
+    }
+  } catch (err) {
+    setStatus("Could not list files: " + err.message, "err");
+    return;
+  }
+  names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  sel.innerHTML = "";
+  if (names.length === 0) {
+    sel.innerHTML = '<option value="">— no .json files —</option>';
+    sel.disabled = false;
+    return;
+  }
+  for (const n of names) {
+    const opt = document.createElement("option");
+    opt.value = n;
+    opt.textContent = n;
+    sel.appendChild(opt);
+  }
+  sel.disabled = false;
+  const pick = preferName && names.includes(preferName)
+    ? preferName
+    : (names.includes(currentFileName) ? currentFileName
+      : (names.includes("keymap.json") ? "keymap.json" : names[0]));
+  sel.value = pick;
+  setActiveFileLabel(pick);
+}
+
+async function loadKeymapFile(fileName) {
+  if (!dirHandle || !fileName) return;
+  try {
+    const fileHandle = await dirHandle.getFileHandle(fileName);
     const file = await fileHandle.getFile();
     const data = JSON.parse(await file.text());
     applyLoadedData(data);
-    setStatus("Loaded keymap.json from " + (dirHandle.name || "CIRCUITPY"), "ok");
+    setActiveFileLabel(fileName);
+    const sel = document.getElementById("fileSelect");
+    if ([...sel.options].some(o => o.value === fileName)) sel.value = fileName;
+    setStatus("Loaded " + fileName, "ok");
   } catch (err) {
     if (err.name === "NotFoundError") {
-      setStatus("No keymap.json yet — using defaults (Save will create it)", "ok");
+      setStatus(fileName + " not found", "err");
     } else {
-      setStatus("Could not read keymap.json: " + err.message, "err");
+      setStatus("Could not read " + fileName + ": " + err.message, "err");
       console.error(err);
     }
   }
@@ -311,13 +408,53 @@ async function saveToLinkedFolder() {
     setStatus("Link CIRCUITPY first", "err");
     return;
   }
+  const name = normalizeJsonName(currentFileName) || "keymap.json";
   try {
-    const fileHandle = await dirHandle.getFileHandle("keymap.json", { create: true });
+    const fileHandle = await dirHandle.getFileHandle(name, { create: true });
     await writeFileHandle(fileHandle, jsonText());
-    setStatus("Saved keymap.json — reset Pico", "ok");
+    setActiveFileLabel(name);
+    await refreshJsonList(name);
+    setStatus("Saved " + name + " — reset Pico if in use", "ok");
   } catch (err) {
     setStatus("Save failed: " + err.message, "err");
     console.error(err);
+  }
+}
+
+async function saveNewOnDrive() {
+  if (!dirHandle) {
+    setStatus("Link CIRCUITPY first", "err");
+    return;
+  }
+  const name = normalizeJsonName(document.getElementById("newName").value);
+  if (!name) {
+    setStatus("Enter a file name", "err");
+    return;
+  }
+  try {
+    const fileHandle = await dirHandle.getFileHandle(name, { create: true });
+    await writeFileHandle(fileHandle, jsonText());
+    setActiveFileLabel(name);
+    document.getElementById("newName").value = "";
+    await refreshJsonList(name);
+    setStatus("Created " + name, "ok");
+  } catch (err) {
+    setStatus("Save failed: " + err.message, "err");
+  }
+}
+
+async function setActiveProfile() {
+  if (!dirHandle) {
+    setStatus("Link CIRCUITPY first", "err");
+    return;
+  }
+  const name = normalizeJsonName(currentFileName) || "keymap.json";
+  try {
+    const fileHandle = await dirHandle.getFileHandle("active_keymap.txt", { create: true });
+    await writeFileHandle(fileHandle, name + "\n");
+    setStatus("Active profile → " + name + " (reset Pico)", "ok");
+  } catch (err) {
+    setStatus("Could not write active_keymap.txt: " + err.message, "err");
   }
 }
 
@@ -334,13 +471,38 @@ async function linkFolder() {
       dirHandle = null;
       setStatus("Permission denied", "err");
       document.getElementById("btnSaveFolder").disabled = true;
-      document.getElementById("btnReload").disabled = true;
+      document.getElementById("btnRefresh").disabled = true;
+      document.getElementById("btnSaveNew").disabled = true;
+      document.getElementById("btnSetActive").disabled = true;
+      document.getElementById("newName").disabled = true;
+      document.getElementById("fileSelect").disabled = true;
       return;
     }
     document.getElementById("btnSaveFolder").disabled = false;
-    document.getElementById("btnReload").disabled = false;
-    setStatus("Linked: " + (dirHandle.name || "folder"), "ok");
-    await loadKeymapFromDir();
+    document.getElementById("btnRefresh").disabled = false;
+    document.getElementById("btnSaveNew").disabled = false;
+    document.getElementById("btnSetActive").disabled = false;
+    document.getElementById("newName").disabled = false;
+
+    let prefer = "keymap.json";
+    try {
+      const ah = await dirHandle.getFileHandle("active_keymap.txt");
+      const af = await ah.getFile();
+      const line = (await af.text()).trim().split(/\r?\n/)[0].trim();
+      if (line) {
+        prefer = line.toLowerCase().endsWith(".json") ? line : line + ".json";
+        prefer = prefer.replace(/[\/\\]/g, "");
+      }
+    } catch (_) { /* no active file yet */ }
+
+    await refreshJsonList(prefer);
+    const sel = document.getElementById("fileSelect");
+    if (sel.value) {
+      await loadKeymapFile(sel.value);
+    } else {
+      setStatus("Linked — no .json yet; Save will create keymap.json", "ok");
+      setActiveFileLabel("keymap.json");
+    }
   } catch (err) {
     if (err.name !== "AbortError") setStatus("Link cancelled/failed", "err");
   }
@@ -353,7 +515,7 @@ async function saveAsPicker() {
   }
   try {
     const handle = await window.showSaveFilePicker({
-      suggestedName: "keymap.json",
+      suggestedName: currentFileName || "keymap.json",
       types: [{ description: "JSON", accept: { "application/json": [".json"] } }]
     });
     await writeFileHandle(handle, jsonText());
@@ -367,7 +529,7 @@ function downloadBlob() {
   const blob = new Blob([jsonText()], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "keymap.json";
+  a.download = currentFileName || "keymap.json";
   a.click();
   URL.revokeObjectURL(a.href);
   setStatus("Downloaded", "ok");
@@ -378,15 +540,12 @@ function drawBoard() {
   const layerPinName = state.pins[state.layer_pin_index] || "GP0";
   const x0 = 70, y0 = 40, bodyW = 280, bodyH = 540;
   const pitch = 24, padW = 18, padH = 10;
-  let html = "";
-
-  html += `
+  let html = `
     <defs>
       <filter id="selGlow" x="-50%" y="-50%" width="200%" height="200%">
         <feDropShadow dx="0" dy="0" stdDeviation="2.5" flood-color="#ff4d6d" flood-opacity="0.95"/>
       </filter>
     </defs>`;
-
   html += `<rect x="${x0}" y="${y0}" width="${bodyW}" height="${bodyH}" rx="12" fill="#2d6b4f" stroke="#1a4030" stroke-width="2"/>`;
   html += `<rect x="${x0 + bodyW/2 - 28}" y="${y0 - 14}" width="56" height="18" rx="3" fill="#222" stroke="#444"/>`;
   html += `<text x="${x0 + bodyW/2}" y="${y0 + 28}" text-anchor="middle" fill="#a8e6c5" font-size="11" font-family="system-ui">Raspberry Pi Pico</text>`;
@@ -403,8 +562,7 @@ function drawBoard() {
       const idx = pinIndex(name);
       const isLayer = editable && name === layerPinName;
       const isSel = selectedPin === name;
-      const base = editable ? state.keymap[idx] : null;
-      const keyTxt = editable ? shortKey(base) : "";
+      const keyTxt = editable ? shortKey(state.keymap[idx]) : "";
 
       let fill = "#5c6570";
       if (editable) fill = isLayer ? "#e8a838" : "#3d8bfd";
@@ -439,7 +597,6 @@ function drawBoard() {
   drawSide(LEFT_PINS, true);
   drawSide(RIGHT_PINS, false);
   svg.innerHTML = html;
-
   svg.querySelectorAll(".pin-hit").forEach(g => {
     g.addEventListener("click", () => selectPin(g.getAttribute("data-pin")));
   });
@@ -484,9 +641,19 @@ document.getElementById("layerPin").addEventListener("change", () => {
   drawBoard();
 });
 
+document.getElementById("fileSelect").addEventListener("change", async (e) => {
+  const name = e.target.value;
+  if (name) await loadKeymapFile(name);
+});
+
 document.getElementById("btnFolder").onclick = linkFolder;
-document.getElementById("btnReload").onclick = loadKeymapFromDir;
+document.getElementById("btnRefresh").onclick = async () => {
+  await refreshJsonList(currentFileName);
+  setStatus("File list refreshed", "ok");
+};
 document.getElementById("btnSaveFolder").onclick = saveToLinkedFolder;
+document.getElementById("btnSaveNew").onclick = saveNewOnDrive;
+document.getElementById("btnSetActive").onclick = setActiveProfile;
 document.getElementById("btnSaveAs").onclick = saveAsPicker;
 document.getElementById("btnDownload").onclick = downloadBlob;
 
@@ -499,7 +666,7 @@ document.getElementById("reset").onclick = () => {
   document.getElementById("layerPin").value = state.layer_pin_index;
   document.getElementById("tapHold").value = state.tap_hold_s;
   drawBoard();
-  setStatus("Defaults restored");
+  setStatus("Defaults restored (not saved yet)");
 };
 
 document.getElementById("load").onchange = async (e) => {
@@ -508,6 +675,7 @@ document.getElementById("load").onchange = async (e) => {
   try {
     const data = JSON.parse(await file.text());
     applyLoadedData(data);
+    setActiveFileLabel(file.name);
     setStatus("Loaded " + file.name, "ok");
   } catch (err) {
     setStatus("Load failed", "err");
@@ -519,10 +687,14 @@ document.getElementById("load").onchange = async (e) => {
 if (!canFS) {
   document.getElementById("btnFolder").disabled = true;
   document.getElementById("btnSaveFolder").disabled = true;
-  document.getElementById("btnReload").disabled = true;
+  document.getElementById("btnRefresh").disabled = true;
+  document.getElementById("btnSaveNew").disabled = true;
+  document.getElementById("btnSetActive").disabled = true;
+  document.getElementById("newName").disabled = true;
   setStatus("Use Load/Download (non-Chromium browser)");
 }
 
+setActiveFileLabel("keymap.json");
 drawBoard();
 </script>
 </body>
